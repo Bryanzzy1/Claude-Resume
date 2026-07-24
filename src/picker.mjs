@@ -8,6 +8,7 @@ const C = {
   dim: "\x1b[2m",
   cyan: "\x1b[36m",
   green: "\x1b[32m",
+  yellow: "\x1b[33m",
   bold: "\x1b[1m",
   invert: "\x1b[7m",
 };
@@ -157,4 +158,185 @@ async function numberedFallback(items, title) {
     if (n >= 1 && n <= items.length) chosen.push(n - 1);
   }
   return [...new Set(chosen)];
+}
+
+// A two-level tree picker. groups: [{ label, sublabel, sessions: [{ label,
+// sublabel, ref }] }]. Each project is a top-level bullet; Space on it expands
+// to reveal its chats as indented bullets, and Space on a chat toggles it.
+// Returns the chosen chats' `ref` values (possibly empty if cancelled). Falls
+// back to a numbered prompt when stdin/stdout is not a TTY.
+export async function treeMultiSelect(groups, { title = "Reopen which chats?" } = {}) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    return treeFallback(groups, title);
+  }
+
+  // A project starts expanded when it holds more than one chat, so the choices
+  // are visible up front; single-chat projects start collapsed to stay compact.
+  const expanded = groups.map((g) => g.sessions.length > 1);
+  const selected = groups.map((g) => g.sessions.map(() => false));
+  let cursor = 0;
+
+  // The flat list of currently visible rows, recomputed as projects expand.
+  const rows = () => {
+    const out = [];
+    groups.forEach((g, gi) => {
+      out.push({ kind: "group", gi });
+      if (expanded[gi]) g.sessions.forEach((_, ci) => out.push({ kind: "child", gi, ci }));
+    });
+    return out;
+  };
+
+  const groupBox = (gi) => {
+    const flags = selected[gi];
+    if (flags.length && flags.every(Boolean)) return `${C.green}◉${C.reset}`;
+    if (flags.some(Boolean)) return `${C.yellow}◐${C.reset}`;
+    return `${C.dim}◯${C.reset}`;
+  };
+
+  const { stdin, stdout } = process;
+  stdin.setRawMode(true);
+  stdin.resume();
+  stdin.setEncoding("utf8");
+
+  let rendered = 0;
+  const render = () => {
+    const visible = rows();
+    if (cursor >= visible.length) cursor = visible.length - 1;
+    if (rendered > 0) stdout.write(`\x1b[${rendered}A`);
+    const lines = [];
+    lines.push(
+      `${C.bold}${title}${C.reset}  ${C.dim}(Space expand/select, A all, Enter open, Esc cancel)${C.reset}`
+    );
+    visible.forEach((row, i) => {
+      const isCursor = i === cursor;
+      const pointer = isCursor ? `${C.cyan}❯${C.reset}` : " ";
+      if (row.kind === "group") {
+        const g = groups[row.gi];
+        const caret = expanded[row.gi] ? "▾" : "▸";
+        const label = isCursor ? `${C.cyan}${g.label}${C.reset}` : `${C.bold}${g.label}${C.reset}`;
+        const sub = g.sublabel ? `  ${C.dim}${g.sublabel}${C.reset}` : "";
+        lines.push(`${pointer} ${caret} ${groupBox(row.gi)} ${label}${sub}`);
+      } else {
+        const s = groups[row.gi].sessions[row.ci];
+        const box = selected[row.gi][row.ci] ? `${C.green}◉${C.reset}` : `${C.dim}◯${C.reset}`;
+        const label = isCursor ? `${C.cyan}${s.label}${C.reset}` : s.label;
+        const sub = s.sublabel ? `  ${C.dim}${s.sublabel}${C.reset}` : "";
+        lines.push(`    ${pointer} ${box} ${label}${sub}`);
+      }
+    });
+    stdout.write(lines.map((l) => `\x1b[2K${l}`).join("\n") + "\n");
+    rendered = lines.length;
+  };
+
+  render();
+
+  return new Promise((resolve) => {
+    const cleanup = () => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.removeListener("data", onData);
+    };
+
+    // Flatten every checked chat's ref, in project then chat order.
+    const checkedRefs = () => {
+      const refs = [];
+      groups.forEach((g, gi) =>
+        g.sessions.forEach((s, ci) => selected[gi][ci] && refs.push(s.ref))
+      );
+      return refs;
+    };
+
+    const onData = (key) => {
+      if (key === "\x03" || key === "\x1b" || key === "q") {
+        cleanup();
+        resolve([]);
+        return;
+      }
+      const visible = rows();
+      const row = visible[cursor];
+
+      // Enter opens every checked chat. If none are checked, open what the
+      // cursor points at: a chat opens itself, a project opens all its chats.
+      if (key === "\r" || key === "\n") {
+        cleanup();
+        let refs = checkedRefs();
+        if (refs.length === 0 && row) {
+          refs =
+            row.kind === "child"
+              ? [groups[row.gi].sessions[row.ci].ref]
+              : groups[row.gi].sessions.map((s) => s.ref);
+        }
+        resolve(refs);
+        return;
+      }
+      // Space: on a project, expand/collapse; on a chat, toggle its selection.
+      if (key === " ") {
+        if (row.kind === "group") expanded[row.gi] = !expanded[row.gi];
+        else selected[row.gi][row.ci] = !selected[row.gi][row.ci];
+        render();
+        return;
+      }
+      // A toggles every chat on or off, expanding all so the state is visible.
+      if (key === "a" || key === "A") {
+        const allOn = selected.every((g) => g.every(Boolean));
+        selected.forEach((g) => g.fill(!allOn));
+        if (!allOn) expanded.fill(true);
+        render();
+        return;
+      }
+      // Right/l expands a project, Left/h collapses it.
+      if ((key === "\x1b[C" || key === "l") && row.kind === "group") {
+        expanded[row.gi] = true;
+        render();
+        return;
+      }
+      if ((key === "\x1b[D" || key === "h") && row.kind === "group") {
+        expanded[row.gi] = false;
+        render();
+        return;
+      }
+      if (key === "\x1b[A" || key === "k") {
+        cursor = (cursor - 1 + visible.length) % visible.length;
+        render();
+        return;
+      }
+      if (key === "\x1b[B" || key === "j") {
+        cursor = (cursor + 1) % visible.length;
+        render();
+        return;
+      }
+    };
+
+    stdin.on("data", onData);
+  });
+}
+
+// Non-TTY fallback for the tree: print projects with their chats numbered
+// sequentially, read one line of choices, return the chosen refs.
+async function treeFallback(groups, title) {
+  console.log(`${title}\n`);
+  const refs = [];
+  groups.forEach((g) => {
+    console.log(`  ${g.label}${g.sublabel ? "  " + g.sublabel : ""}`);
+    g.sessions.forEach((s) => {
+      refs.push(s.ref);
+      console.log(`    [${refs.length}] ${s.label}${s.sublabel ? "  " + s.sublabel : ""}`);
+    });
+  });
+  console.log("\nEnter numbers to reopen (e.g. 1 3 4), 'a' for all, or Enter to cancel.");
+
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = (await rl.question("> ")).trim();
+  rl.close();
+
+  if (answer === "" || answer.toLowerCase() === "q") return [];
+  if (answer.toLowerCase() === "a") return refs.slice();
+
+  const chosen = new Set();
+  for (const tok of answer.split(/[\s,]+/).filter(Boolean)) {
+    const n = parseInt(tok, 10);
+    if (n >= 1 && n <= refs.length) chosen.add(n - 1);
+  }
+  return [...chosen].map((i) => refs[i]);
 }

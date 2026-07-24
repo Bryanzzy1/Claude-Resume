@@ -22,9 +22,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { scanSessions } from "./scan.mjs";
+import { scanSessionGroups } from "./scan.mjs";
 import { parseDuration, formatDuration } from "./duration.mjs";
-import { multiSelect } from "./picker.mjs";
+import { treeMultiSelect } from "./picker.mjs";
+import { loadConfig, CONFIG_PATH } from "./config.mjs";
 
 const DEFAULT_OPEN_MS = 24 * 60 * 60 * 1000; // bare `ars`: last 24h
 const DEFAULT_BROWSE_MS = 7 * 24 * 60 * 60 * 1000; // --list: last week
@@ -35,6 +36,7 @@ function parseArgs(argv) {
   const opts = {
     limit: null, // resolved after parsing, based on mode
     limitExplicit: false,
+    perDir: null, // null means "use the configured chatsPerDir"
     sinceMs: null, // resolved after parsing, based on mode
     sinceExplicit: false,
     dryRun: false,
@@ -42,6 +44,7 @@ function parseArgs(argv) {
     pick: false,
     debug: false,
     skipPermissions: true, // resume with --dangerously-skip-permissions
+    config: false,
     badSince: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -50,6 +53,7 @@ function parseArgs(argv) {
     else if (a === "--pick" || a === "-p") opts.pick = true;
     else if (a === "--dry-run" || a === "-n") opts.dryRun = true;
     else if (a === "--debug") opts.debug = true;
+    else if (a === "--config") opts.config = true;
     else if (a === "--safe") opts.skipPermissions = false;
     else if (a === "--limit") {
       const n = parseInt(argv[++i], 10);
@@ -57,6 +61,9 @@ function parseArgs(argv) {
         opts.limit = n;
         opts.limitExplicit = true;
       }
+    } else if (a === "--per-dir") {
+      const n = parseInt(argv[++i], 10);
+      if (n >= 1) opts.perDir = n;
     } else if (a === "--since") {
       const raw = argv[++i];
       const ms = parseDuration(raw);
@@ -88,22 +95,30 @@ function printHelp() {
   console.log(`claude-resume (ars) - reopen recent Claude Code conversations
 
 Usage:
-  ars                 Reopen sessions active in the last 24h
-  ars --pick          Arrow-key menu of your last 10 sessions to choose from
-  ars --list          Show recent sessions, open nothing (last week)
+  ars                 Reopen every recent chat, in every recent directory
+  ars --pick          Tree menu of recent directories; expand to pick chats
+  ars --list          Show recent chats grouped by directory, open nothing
   ars --since <dur>   Window like 12h, 2d, 90m, 1w (bare number = hours)
   ars --all-time      No age cutoff (every directory)
-  ars --limit N       Cap how many sessions to show/restore
+  ars --limit N       Cap how many directories to show/restore
+  ars --per-dir N     Cap chats reopened per directory (default from config)
   ars --safe          Resume without --dangerously-skip-permissions
   ars --dry-run       Print what would open, open nothing
   ars --debug         Keep each tab open with a pause if resume fails
+  ars --config        Show the settings file path and current values
 
-Bare 'ars' looks back 24h. --pick shows your last 10 sessions (any age, newest
-first). --list looks back a week. --since / --all-time / --limit override.
+A directory can hold several conversations. Bare 'ars' reopens the recent chats
+in each recent directory (up to chatsPerDir each), not just one, looking back
+24h. --pick shows your recent directories (any age, newest first) as a tree to
+expand and choose from; --list looks back a week. --since / --all-time / --limit
+override.
 
-Each restored session opens as a Windows Terminal tab that runs
-'claude --resume <session-id> --dangerously-skip-permissions' in that session's
-own directory. Pass --safe to drop the skip-permissions flag.`);
+Set how many chats per directory in ${CONFIG_PATH}
+  { "chatsPerDir": 3 }
+
+Each reopened chat opens as a Windows Terminal tab that runs
+'claude --resume <session-id> --dangerously-skip-permissions' in that chat's own
+directory. Pass --safe to drop the skip-permissions flag.`);
 }
 
 function relTime(ms) {
@@ -119,6 +134,16 @@ function relTime(ms) {
 function shortTitle(cwd) {
   const parts = cwd.replace(/[/\\]+$/, "").split(/[/\\]/);
   return parts[parts.length - 1] || cwd;
+}
+
+// Tab/window title for a reopened chat. The folder name anchors it; the chat's
+// own title is appended when known so sibling tabs from the same folder stay
+// distinguishable. Kept short so it fits a terminal tab.
+function tabTitle(session) {
+  const dir = shortTitle(session.cwd);
+  if (!session.title) return dir;
+  const combined = `${dir}: ${session.title}`;
+  return combined.length > 50 ? combined.slice(0, 47) + "..." : combined;
 }
 
 // Resolve claude.exe's full path. We only read `where` output as text (no path
@@ -142,7 +167,7 @@ export function writeWrapper(dir, index, claude, session, debug, skipPermissions
   const lines = [
     "@echo off",
     `cd /d "${session.cwd}"`,
-    `title ${shortTitle(session.cwd)}`,
+    `title ${tabTitle(session)}`,
     `"${claude}" ${flags}`,
   ];
   if (debug) {
@@ -205,7 +230,7 @@ function launch(sessions, debug, skipPermissions) {
 
   const wrappers = sessions.map((s, i) => ({
     path: writeWrapper(wrapDir, i, claude, s, debug, skipPermissions),
-    title: shortTitle(s.cwd),
+    title: tabTitle(s),
   }));
 
   const master = writeMaster(wrapDir, wrappers);
@@ -225,20 +250,36 @@ function launch(sessions, debug, skipPermissions) {
   }
 }
 
-// Arrow-key picker: present the sessions in a colored multi-select menu and
-// return the chosen ones (possibly empty if cancelled).
-async function pick(sessions) {
-  const items = sessions.map((s) => ({
-    label: shortTitle(s.cwd),
-    sublabel: `${relTime(s.mtimeMs)}  ${s.cwd}`,
+// Tree picker: one bullet per directory, expandable to its recent chats. Returns
+// the chosen chat objects (possibly empty if cancelled).
+async function pick(groups) {
+  const view = groups.map((g) => ({
+    label: shortTitle(g.cwd),
+    sublabel: `${relTime(g.mtimeMs)}  ${g.cwd}${
+      g.sessions.length > 1 ? `  (${g.sessions.length} chats)` : ""
+    }`,
+    sessions: g.sessions.map((s) => ({
+      label: s.title || s.sessionId.slice(0, 8),
+      sublabel: `${relTime(s.mtimeMs)}  ${s.sessionId.slice(0, 8)}`,
+      ref: s,
+    })),
   }));
-  const indices = await multiSelect(items, { title: "Reopen which sessions?" });
-  return indices.map((i) => sessions[i]);
+  return treeMultiSelect(view, { title: "Reopen which chats?" });
 }
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) return printHelp();
+
+  const config = loadConfig();
+  const perDir = opts.perDir != null ? opts.perDir : config.chatsPerDir;
+
+  if (opts.config) {
+    console.log(`Settings file: ${CONFIG_PATH}`);
+    console.log(`  chatsPerDir: ${config.chatsPerDir}${opts.perDir != null ? ` (overridden to ${opts.perDir} for this run)` : ""}`);
+    console.log(`\nEdit that file to change it, e.g. { "chatsPerDir": 5 }`);
+    return;
+  }
 
   if (opts.badSince != null) {
     console.error(
@@ -247,9 +288,9 @@ async function main() {
     process.exit(1);
   }
 
-  const sessions = scanSessions({ limit: opts.limit, sinceMs: opts.sinceMs });
+  const groups = scanSessionGroups({ dirLimit: opts.limit, perDir, sinceMs: opts.sinceMs });
 
-  if (sessions.length === 0) {
+  if (groups.length === 0) {
     const window =
       opts.sinceMs === Infinity ? "" : ` active in the last ${formatDuration(opts.sinceMs)}`;
     console.log(`No Claude sessions found${window}. Try --since 7d or --all-time.`);
@@ -258,17 +299,22 @@ async function main() {
 
   if (opts.list || opts.dryRun) {
     const perm = opts.skipPermissions ? " --dangerously-skip-permissions" : "";
-    console.log(`Recent sessions (${sessions.length}):\n`);
-    for (const s of sessions) {
-      console.log(`  ${relTime(s.mtimeMs).padEnd(8)}  ${s.cwd}`);
-      console.log(`            claude --resume ${s.sessionId}${perm}`);
+    const total = groups.reduce((n, g) => n + g.sessions.length, 0);
+    console.log(`Recent chats (${total} across ${groups.length} director${groups.length === 1 ? "y" : "ies"}):\n`);
+    for (const g of groups) {
+      console.log(`  ${relTime(g.mtimeMs).padEnd(8)}  ${g.cwd}`);
+      for (const s of g.sessions) {
+        const title = s.title ? `  ${s.title}` : "";
+        console.log(`      ${relTime(s.mtimeMs).padEnd(8)}${title}`);
+        console.log(`              claude --resume ${s.sessionId}${perm}`);
+      }
     }
     if (opts.dryRun) console.log("\n(dry run: nothing was opened)");
     return;
   }
 
   if (opts.pick) {
-    const chosen = await pick(sessions);
+    const chosen = await pick(groups);
     if (chosen.length === 0) {
       console.log("Nothing selected.");
       return;
@@ -276,7 +322,9 @@ async function main() {
     return launch(chosen, opts.debug, opts.skipPermissions);
   }
 
-  launch(sessions, opts.debug, opts.skipPermissions);
+  // Bare `ars`: reopen every recent chat across every recent directory (up to
+  // perDir per directory), not just one per directory.
+  launch(groups.flatMap((g) => g.sessions), opts.debug, opts.skipPermissions);
 }
 
 // Run as a CLI unless imported by a test. A full-path compare of
