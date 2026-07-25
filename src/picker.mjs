@@ -170,9 +170,9 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
     return treeFallback(groups, title);
   }
 
-  // A project starts expanded when it holds more than one chat, so the choices
-  // are visible up front; single-chat projects start collapsed to stay compact.
-  const expanded = groups.map((g) => g.sessions.length > 1);
+  // Projects start collapsed so the menu opens compact: just the directory
+  // rows, nothing indented until you expand one with Space/Right.
+  const expanded = groups.map(() => false);
   const selected = groups.map((g) => g.sessions.map(() => false));
   let cursor = 0;
 
@@ -202,6 +202,9 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
   const render = () => {
     const visible = rows();
     if (cursor >= visible.length) cursor = visible.length - 1;
+    // Cap line width to the terminal so nothing wraps to a second physical row
+    // (wrapping desyncs the cursor-up count and stacks/ghosts rows).
+    const width = (stdout.columns || 80) - 1;
     if (rendered > 0) stdout.write(`\x1b[${rendered}A`);
     const lines = [];
     lines.push(
@@ -224,8 +227,10 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
         lines.push(`    ${pointer} ${box} ${label}${sub}`);
       }
     });
-    stdout.write(lines.map((l) => `\x1b[2K${l}`).join("\n") + "\n");
-    rendered = lines.length;
+    // Clear each line, truncate to one physical row, and clear anything below.
+    const body = lines.map((l) => `\r\x1b[2K${truncateVisible(l, width)}`).join("\n");
+    stdout.write(body + "\x1b[0J");
+    rendered = lines.length - 1; // rows below the first line we can move back up
   };
 
   render();
@@ -235,6 +240,7 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
       stdin.setRawMode(false);
       stdin.pause();
       stdin.removeListener("data", onData);
+      stdout.write("\n"); // drop below the menu so later output / the prompt starts clean
     };
 
     // Flatten every checked chat's ref, in project then chat order.
