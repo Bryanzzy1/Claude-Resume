@@ -36,13 +36,11 @@ $ ars --list                   # preview recents grouped by folder, open nothing
 
 Requires Node.js 18+, Windows Terminal (`wt`), and Claude Code (`claude` on PATH).
 
-From this folder:
-
 ```sh
-npm install -g .
+npm install -g claude-resume-ars
 ```
 
-That puts both `claude-resume` and the short alias `ars` on your PATH. (Or run it in place with `node src/cli.mjs`.)
+That puts both `claude-resume` and the short alias `ars` on your PATH.
 
 If PowerShell blocks the command with an execution-policy error, allow local scripts once:
 

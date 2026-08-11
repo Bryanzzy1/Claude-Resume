@@ -1,5 +1,5 @@
 {
-  "name": "claude-resume",
+  "name": "claude-resume-ars",
   "version": "0.1.0",
   "description": "Quickly reopen your recent Claude Code sessions, each in its own Windows Terminal tab, auto-resumed in the correct directory.",
   "type": "module",
