@@ -163,17 +163,23 @@ async function numberedFallback(items, title) {
 // A two-level tree picker. groups: [{ label, sublabel, sessions: [{ label,
 // sublabel, ref }] }]. Each project is a top-level bullet; Space on it expands
 // to reveal its chats as indented bullets, and Space on a chat toggles it.
-// Returns the chosen chats' `ref` values (possibly empty if cancelled). Falls
-// back to a numbered prompt when stdin/stdout is not a TTY.
-export async function treeMultiSelect(groups, { title = "Reopen which chats?" } = {}) {
+//
+// Without onOpen: returns the chosen chats' `ref` values on Enter (the classic
+// one-shot pick). With onOpen: the window PERSISTS. Enter calls onOpen(refs) to
+// launch them, marks those chats as opened (a dim ✓), and redraws the same menu
+// so you can open more without re-running; Esc/q quits and returns every ref
+// opened this session. Falls back to a numbered prompt when not a TTY.
+export async function treeMultiSelect(groups, { title = "Reopen which chats?", onOpen = null } = {}) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    return treeFallback(groups, title);
+    return treeFallback(groups, title, onOpen);
   }
 
   // Projects start collapsed so the menu opens compact: just the directory
   // rows, nothing indented until you expand one with Space/Right.
   const expanded = groups.map(() => false);
   const selected = groups.map((g) => g.sessions.map(() => false));
+  const launched = new Set(); // sessionIds already opened this run (loop mode)
+  const openedRefs = []; // every ref opened this run, returned on quit
   let cursor = 0;
 
   // The flat list of currently visible rows, recomputed as projects expand.
@@ -207,8 +213,9 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
     const width = (stdout.columns || 80) - 1;
     if (rendered > 0) stdout.write(`\x1b[${rendered}A`);
     const lines = [];
+    const quitWord = onOpen ? "Esc quit" : "Esc cancel";
     lines.push(
-      `${C.bold}${title}${C.reset}  ${C.dim}(Space expand/select, A all, Enter open, Esc cancel)${C.reset}`
+      `${C.bold}${title}${C.reset}  ${C.dim}(Space expand/select, A all, Enter open, ${quitWord})${C.reset}`
     );
     visible.forEach((row, i) => {
       const isCursor = i === cursor;
@@ -221,7 +228,12 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
         lines.push(`${pointer} ${caret} ${groupBox(row.gi)} ${label}${sub}`);
       } else {
         const s = groups[row.gi].sessions[row.ci];
-        const box = selected[row.gi][row.ci] ? `${C.green}◉${C.reset}` : `${C.dim}◯${C.reset}`;
+        const opened = launched.has(s.ref.sessionId);
+        const box = selected[row.gi][row.ci]
+          ? `${C.green}◉${C.reset}`
+          : opened
+            ? `${C.dim}✓${C.reset}`
+            : `${C.dim}◯${C.reset}`;
         const label = isCursor ? `${C.cyan}${s.label}${C.reset}` : s.label;
         const sub = s.sublabel ? `  ${C.dim}${s.sublabel}${C.reset}` : "";
         lines.push(`    ${pointer} ${box} ${label}${sub}`);
@@ -252,10 +264,10 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
       return refs;
     };
 
-    const onData = (key) => {
+    const onData = async (key) => {
       if (key === "\x03" || key === "\x1b" || key === "q") {
         cleanup();
-        resolve([]);
+        resolve(onOpen ? openedRefs : []);
         return;
       }
       const visible = rows();
@@ -264,7 +276,6 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
       // Enter opens every checked chat. If none are checked, open what the
       // cursor points at: a chat opens itself, a project opens all its chats.
       if (key === "\r" || key === "\n") {
-        cleanup();
         let refs = checkedRefs();
         if (refs.length === 0 && row) {
           refs =
@@ -272,7 +283,32 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
               ? [groups[row.gi].sessions[row.ci].ref]
               : groups[row.gi].sessions.map((s) => s.ref);
         }
-        resolve(refs);
+        // Classic one-shot: resolve the picks and let the caller launch.
+        if (!onOpen) {
+          cleanup();
+          resolve(refs);
+          return;
+        }
+        // Persistent mode: launch now, keep the window open. Suspend the picker
+        // so onOpen's own stdout doesn't collide with the raw-mode redraw, then
+        // mark the opened chats, clear their checkboxes, and redraw the menu.
+        if (refs.length === 0) return;
+        refs.forEach((r) => launched.add(r.sessionId));
+        openedRefs.push(...refs);
+        groups.forEach((g, gi) =>
+          g.sessions.forEach((s, ci) => {
+            if (launched.has(s.ref.sessionId)) selected[gi][ci] = false;
+          })
+        );
+        stdin.setRawMode(false);
+        stdin.removeListener("data", onData);
+        stdout.write("\n");
+        await onOpen(refs);
+        stdin.setRawMode(true);
+        stdin.resume();
+        stdin.on("data", onData);
+        rendered = 0; // launch printed below us; redraw the menu fresh
+        render();
         return;
       }
       // Space: on a project, expand/collapse; on a chat, toggle its selection.
@@ -319,7 +355,7 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?" } 
 
 // Non-TTY fallback for the tree: print projects with their chats numbered
 // sequentially, read one line of choices, return the chosen refs.
-async function treeFallback(groups, title) {
+async function treeFallback(groups, title, onOpen = null) {
   console.log(`${title}\n`);
   const refs = [];
   groups.forEach((g) => {
@@ -336,13 +372,18 @@ async function treeFallback(groups, title) {
   const answer = (await rl.question("> ")).trim();
   rl.close();
 
-  if (answer === "" || answer.toLowerCase() === "q") return [];
-  if (answer.toLowerCase() === "a") return refs.slice();
-
-  const chosen = new Set();
-  for (const tok of answer.split(/[\s,]+/).filter(Boolean)) {
-    const n = parseInt(tok, 10);
-    if (n >= 1 && n <= refs.length) chosen.add(n - 1);
+  let picked;
+  if (answer === "" || answer.toLowerCase() === "q") picked = [];
+  else if (answer.toLowerCase() === "a") picked = refs.slice();
+  else {
+    const chosen = new Set();
+    for (const tok of answer.split(/[\s,]+/).filter(Boolean)) {
+      const n = parseInt(tok, 10);
+      if (n >= 1 && n <= refs.length) chosen.add(n - 1);
+    }
+    picked = [...chosen].map((i) => refs[i]);
   }
-  return [...chosen].map((i) => refs[i]);
+  // Non-TTY can't loop interactively; in persistent mode just launch once.
+  if (onOpen && picked.length) await onOpen(picked);
+  return picked;
 }

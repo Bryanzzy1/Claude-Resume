@@ -250,9 +250,11 @@ function launch(sessions, debug, skipPermissions) {
   }
 }
 
-// Tree picker: one bullet per directory, expandable to its recent chats. Returns
-// the chosen chat objects (possibly empty if cancelled).
-async function pick(groups) {
+// Tree picker: one bullet per directory, expandable to its recent chats. The
+// window persists: Enter launches the checked chats via onOpen and the menu
+// stays open (opened chats marked) so you can pick more without re-running
+// `ars --pick`; Esc/q quits. Returns every chat object opened this run.
+async function pick(groups, opts) {
   const view = groups.map((g) => ({
     label: shortTitle(g.cwd),
     sublabel: `${relTime(g.mtimeMs)}  ${g.cwd}${
@@ -264,7 +266,10 @@ async function pick(groups) {
       ref: s,
     })),
   }));
-  return treeMultiSelect(view, { title: "Reopen which chats?" });
+  return treeMultiSelect(view, {
+    title: "Reopen which chats?",
+    onOpen: (refs) => launch(refs, opts.debug, opts.skipPermissions),
+  });
 }
 
 async function main() {
@@ -314,12 +319,11 @@ async function main() {
   }
 
   if (opts.pick) {
-    const chosen = await pick(groups);
-    if (chosen.length === 0) {
-      console.log("Nothing selected.");
-      return;
-    }
-    return launch(chosen, opts.debug, opts.skipPermissions);
+    // pick() launches each Enter via onOpen and keeps the menu open; it returns
+    // every chat opened this run once you quit with Esc/q.
+    const opened = await pick(groups, opts);
+    if (opened.length === 0) console.log("Nothing opened.");
+    return;
   }
 
   // Bare `ars`: reopen every recent chat across every recent directory (up to
