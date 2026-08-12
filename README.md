@@ -1,9 +1,10 @@
 <h1 align="center">claude-resume</h1>
 
 <p align="center">
+  <a href="https://github.com/Bryanzzy1/Claude-Resume/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Bryanzzy1/Claude-Resume/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="#"><img alt="Platform" src="https://img.shields.io/badge/platform-Windows-blue?style=flat-square" /></a>
   <a href="#"><img alt="Node" src="https://img.shields.io/badge/node-%3E%3D18-green?style=flat-square" /></a>
-  <a href="#"><img alt="License" src="https://img.shields.io/badge/license-MIT-black?style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-black?style=flat-square" /></a>
 </p>
 
 <h3 align="center">Jump back into your recent Claude Code sessions.</h3>
