@@ -18,6 +18,18 @@ export const DEFAULTS = {
   chatsPerDir: 3,
 };
 
+// Merge a parsed config object onto the defaults, validating each field. Pure and
+// side-effect free, so it is unit-testable without touching the filesystem. Anything
+// missing or malformed falls back to the default.
+export function normalizeConfig(raw) {
+  const cfg = { ...DEFAULTS };
+  if (raw && typeof raw === "object") {
+    const n = Number(raw.chatsPerDir);
+    if (Number.isFinite(n) && n >= 1) cfg.chatsPerDir = Math.floor(n);
+  }
+  return cfg;
+}
+
 // Read and validate the config file, falling back to defaults for anything
 // missing or malformed. Never throws: a broken file just yields defaults.
 export function loadConfig() {
@@ -27,10 +39,5 @@ export function loadConfig() {
   } catch {
     return { ...DEFAULTS };
   }
-  const cfg = { ...DEFAULTS };
-  if (raw && typeof raw === "object") {
-    const n = Number(raw.chatsPerDir);
-    if (Number.isFinite(n) && n >= 1) cfg.chatsPerDir = Math.floor(n);
-  }
-  return cfg;
+  return normalizeConfig(raw);
 }
