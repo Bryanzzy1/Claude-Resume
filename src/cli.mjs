@@ -223,7 +223,10 @@ export function writeMaster(dir, wrappers) {
 }
 
 // Open the given sessions, one Windows Terminal tab each, auto-resumed.
-function launch(sessions, debug, skipPermissions) {
+// quiet mode (used by the persistent --pick loop) writes nothing to stdout and
+// swallows the child's output, so the in-place menu redraw is not disturbed; it
+// returns false on failure instead of printing/exiting. Returns true on success.
+function launch(sessions, debug, skipPermissions, quiet = false) {
   const claude = resolveClaude();
   const wrapDir = join(tmpdir(), "agent-restore");
   mkdirSync(wrapDir, { recursive: true });
@@ -235,12 +238,14 @@ function launch(sessions, debug, skipPermissions) {
 
   const master = writeMaster(wrapDir, wrappers);
 
-  console.log(`Reopening ${sessions.length} session(s) in Windows Terminal...`);
+  if (!quiet) console.log(`Reopening ${sessions.length} session(s) in Windows Terminal...`);
   // Clean argv, shell:false: nothing re-parses the master path, and the master
-  // itself holds every real path as literal file text.
+  // itself holds every real path as literal file text. wt opens its own window,
+  // so ignoring the child's stdio does not stop tabs from launching.
   const comspec = process.env.ComSpec || "C:\\Windows\\System32\\cmd.exe";
-  const res = spawnSync(comspec, ["/c", master], { stdio: "inherit", shell: false });
+  const res = spawnSync(comspec, ["/c", master], { stdio: quiet ? "ignore" : "inherit", shell: false });
   if (res.error || res.status !== 0) {
+    if (quiet) return false; // caller (the picker) stays up; failure is best-effort
     console.error(
       "Failed to launch Windows Terminal:",
       res.error ? res.error.message : "exit code " + res.status
@@ -248,6 +253,7 @@ function launch(sessions, debug, skipPermissions) {
     console.error(`You can inspect/run the generated launcher directly:\n  ${master}`);
     process.exit(1);
   }
+  return true;
 }
 
 // Tree picker: one bullet per directory, expandable to its recent chats. The
@@ -268,7 +274,7 @@ async function pick(groups, opts) {
   }));
   return treeMultiSelect(view, {
     title: "Reopen which chats?",
-    onOpen: (refs) => launch(refs, opts.debug, opts.skipPermissions),
+    onOpen: (refs) => launch(refs, opts.debug, opts.skipPermissions, /* quiet */ true),
   });
 }
 

@@ -289,9 +289,11 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
           resolve(refs);
           return;
         }
-        // Persistent mode: launch now, keep the window open. Suspend the picker
-        // so onOpen's own stdout doesn't collide with the raw-mode redraw, then
-        // mark the opened chats, clear their checkboxes, and redraw the menu.
+        // Persistent mode: launch quietly and redraw the SAME menu in place,
+        // marking the opened chats. onOpen must not write to stdout: any output
+        // would push the menu down and leave a duplicate copy behind. Because
+        // nothing prints, the cursor stays put and render() overwrites the
+        // existing menu in place (the ✓ marks are the only visible change).
         if (refs.length === 0) return;
         refs.forEach((r) => launched.add(r.sessionId));
         openedRefs.push(...refs);
@@ -300,14 +302,7 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
             if (launched.has(s.ref.sessionId)) selected[gi][ci] = false;
           })
         );
-        stdin.setRawMode(false);
-        stdin.removeListener("data", onData);
-        stdout.write("\n");
         await onOpen(refs);
-        stdin.setRawMode(true);
-        stdin.resume();
-        stdin.on("data", onData);
-        rendered = 0; // launch printed below us; redraw the menu fresh
         render();
         return;
       }
