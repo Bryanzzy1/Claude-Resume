@@ -44,8 +44,7 @@ export function truncateVisible(s, maxVisible) {
 }
 
 // items: [{ label, sublabel }]. Returns an array of selected indices, or [] if
-// cancelled. preselect controls whether rows start checked (default true, since
-// the common case is "reopen all of these").
+// cancelled. preselect controls whether rows start checked (default false).
 export async function multiSelect(items, { title = "Select sessions", preselect = false } = {}) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     return numberedFallback(items, title);
