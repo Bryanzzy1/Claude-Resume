@@ -12,7 +12,7 @@ const UNIT_MS = {
 export function parseDuration(input) {
   if (input == null) return null;
   const s = String(input).trim().toLowerCase();
-  if (s === "" ) return null;
+  if (s === "") return null;
   if (s === "all" || s === "any" || s === "*") return Infinity;
 
   // Number with an optional unit suffix. A bare number is treated as hours,
