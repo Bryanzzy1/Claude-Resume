@@ -331,8 +331,10 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
         // nothing prints, the cursor stays put and render() overwrites the
         // existing menu in place (the ✓ marks are the only visible change).
         if (refs.length === 0) return;
+        // Tally only chats not already opened this run, so openedRefs stays unique.
+        const fresh = refs.filter((r) => !launched.has(r.sessionId));
         refs.forEach((r) => launched.add(r.sessionId));
-        openedRefs.push(...refs);
+        openedRefs.push(...fresh);
         groups.forEach((g, gi) =>
           g.sessions.forEach((s, ci) => {
             if (launched.has(s.ref.sessionId)) selected[gi][ci] = false;
