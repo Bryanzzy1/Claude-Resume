@@ -202,15 +202,17 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
   stdin.setRawMode(true);
   stdin.resume();
   stdin.setEncoding("utf8");
+  // Draw into the alternate screen buffer so the menu owns the screen: every
+  // frame homes the cursor and repaints from the top, so nothing that moves the
+  // cursor between frames (a launched child process, a resize) can leave a
+  // stacked or half-overwritten copy behind. Hide the cursor while we draw.
+  stdout.write("\x1b[?1049h\x1b[?25l");
 
-  let rendered = 0;
   const render = () => {
     const visible = rows();
-    if (cursor >= visible.length) cursor = visible.length - 1;
-    // Cap line width to the terminal so nothing wraps to a second physical row
-    // (wrapping desyncs the cursor-up count and stacks/ghosts rows).
+    if (cursor >= visible.length) cursor = Math.max(0, visible.length - 1);
+    // Cap line width to the terminal so nothing wraps to a second physical row.
     const width = (stdout.columns || 80) - 1;
-    if (rendered > 0) stdout.write(`\x1b[${rendered}A`);
     const lines = [];
     const quitWord = onOpen ? "Esc quit" : "Esc cancel";
     lines.push(
@@ -238,10 +240,11 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
         lines.push(`    ${pointer} ${box} ${label}${sub}`);
       }
     });
-    // Clear each line, truncate to one physical row, and clear anything below.
-    const body = lines.map((l) => `\r\x1b[2K${truncateVisible(l, width)}`).join("\n");
-    stdout.write(body + "\x1b[0J");
-    rendered = lines.length - 1; // rows below the first line we can move back up
+    // Home, clear each line, truncate to one physical row, clear anything below.
+    // Absolute positioning (\x1b[H) means we never depend on where the cursor
+    // was left, so an external cursor move cannot ghost a partial frame.
+    const body = lines.map((l) => `\x1b[2K${truncateVisible(l, width)}`).join("\r\n");
+    stdout.write("\x1b[H" + body + "\x1b[0J");
   };
 
   render();
@@ -251,7 +254,9 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
       stdin.setRawMode(false);
       stdin.pause();
       stdin.removeListener("data", onData);
-      stdout.write("\n"); // drop below the menu so later output / the prompt starts clean
+      // Restore the cursor and leave the alternate screen; the original terminal
+      // contents (prompt, scrollback) come back exactly as they were.
+      stdout.write("\x1b[?25h\x1b[?1049l");
     };
 
     // Flatten every checked chat's ref, in project then chat order.
