@@ -19,7 +19,7 @@
   "scripts": {
     "start": "node src/cli.mjs",
     "list": "node src/cli.mjs --list",
-    "test": "node test/duration.test.mjs && node test/scan.test.mjs && node test/groups.test.mjs && node test/picker-render.test.mjs && node test/tree.test.mjs && node test/wrapper.test.mjs && node test/config.test.mjs"
+    "test": "node test/duration.test.mjs && node test/scan.test.mjs && node test/groups.test.mjs && node test/picker-render.test.mjs && node test/tree.test.mjs && node test/tree-render.test.mjs && node test/wrapper.test.mjs && node test/config.test.mjs"
   },
   "engines": {
     "node": ">=18"
