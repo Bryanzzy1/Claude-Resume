@@ -309,10 +309,15 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
       if (key === "\r" || key === "\n") {
         let refs = checkedRefs();
         if (refs.length === 0 && row) {
-          refs =
-            row.kind === "child"
-              ? [groups[row.gi].sessions[row.ci].ref]
-              : groups[row.gi].sessions.map((s) => s.ref);
+          if (row.kind === "child") {
+            refs = [groups[row.gi].sessions[row.ci].ref];
+          } else {
+            // Open the group's chats, but skip any already opened this run so a
+            // second Enter on the folder does not relaunch the same tabs.
+            refs = groups[row.gi].sessions
+              .filter((s) => onOpen === null || !launched.has(s.ref.sessionId))
+              .map((s) => s.ref);
+          }
         }
         // Classic one-shot: resolve the picks and let the caller launch.
         if (!onOpen) {
