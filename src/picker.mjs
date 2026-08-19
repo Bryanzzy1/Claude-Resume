@@ -208,6 +208,17 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
   // stacked or half-overwritten copy behind. Hide the cursor while we draw.
   stdout.write("\x1b[?1049h\x1b[?25l");
 
+  // Restore the screen exactly once, whether we exit cleanly or the process dies
+  // mid-menu (an unhandled error): without this the terminal would be stranded
+  // in the alternate buffer with the cursor hidden.
+  let restored = false;
+  const restoreScreen = () => {
+    if (restored) return;
+    restored = true;
+    stdout.write("\x1b[?25h\x1b[?1049l");
+  };
+  process.once("exit", restoreScreen);
+
   const render = () => {
     const visible = rows();
     if (cursor >= visible.length) cursor = Math.max(0, visible.length - 1);
@@ -254,9 +265,10 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
       stdin.setRawMode(false);
       stdin.pause();
       stdin.removeListener("data", onData);
+      process.removeListener("exit", restoreScreen);
       // Restore the cursor and leave the alternate screen; the original terminal
       // contents (prompt, scrollback) come back exactly as they were.
-      stdout.write("\x1b[?25h\x1b[?1049l");
+      restoreScreen();
     };
 
     // Flatten every checked chat's ref, in project then chat order.
