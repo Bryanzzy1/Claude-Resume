@@ -279,11 +279,17 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
 
   render();
 
+  // Repaint on resize: the new width changes truncation, and the alternate
+  // buffer needs a fresh home-and-clear frame at the new size.
+  const onResize = () => render();
+  stdout.on("resize", onResize);
+
   return new Promise((resolve) => {
     const cleanup = () => {
       stdin.setRawMode(false);
       stdin.pause();
       stdin.removeListener("data", onData);
+      stdout.removeListener("resize", onResize);
       process.removeListener("exit", restoreScreen);
       // Restore the cursor and leave the alternate screen; the original terminal
       // contents (prompt, scrollback) come back exactly as they were.
