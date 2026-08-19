@@ -43,6 +43,21 @@ export function truncateVisible(s, maxVisible) {
   return out;
 }
 
+// Stable identity for a visible tree row, so the highlight can follow the same
+// logical row across an expand/collapse that shifts every index below it.
+export function rowKey(r) {
+  return r.kind === "group" ? `g${r.gi}` : `c${r.gi}.${r.ci}`;
+}
+
+// Index of the row with `key` in the new visible list; if that row is gone
+// (its group just collapsed), land on that group instead, else clamp to 0.
+export function indexOfRow(visible, key, fallbackGi) {
+  const exact = visible.findIndex((r) => rowKey(r) === key);
+  if (exact >= 0) return exact;
+  const group = visible.findIndex((r) => r.kind === "group" && r.gi === fallbackGi);
+  return group >= 0 ? group : 0;
+}
+
 // items: [{ label, sublabel }]. Returns an array of selected indices, or [] if
 // cancelled. preselect controls whether rows start checked (default false).
 export async function multiSelect(items, { title = "Select sessions", preselect = false } = {}) {
@@ -324,8 +339,12 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
       }
       // Space: on a project, expand/collapse; on a chat, toggle its selection.
       if (key === " ") {
-        if (row.kind === "group") expanded[row.gi] = !expanded[row.gi];
-        else selected[row.gi][row.ci] = !selected[row.gi][row.ci];
+        if (row.kind === "group") {
+          expanded[row.gi] = !expanded[row.gi];
+          cursor = indexOfRow(rows(), rowKey(row), row.gi); // stay on this group
+        } else {
+          selected[row.gi][row.ci] = !selected[row.gi][row.ci];
+        }
         render();
         return;
       }
@@ -333,7 +352,8 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
       if (key === "a" || key === "A") {
         const allOn = selected.every((g) => g.every(Boolean));
         selected.forEach((g) => g.fill(!allOn));
-        if (!allOn) expanded.fill(true);
+        if (!allOn) expanded.fill(true); // expanding all shifts every row down
+        cursor = indexOfRow(rows(), rowKey(row), row.gi); // don't let the highlight jump
         render();
         return;
       }
