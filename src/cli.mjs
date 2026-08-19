@@ -147,14 +147,17 @@ function tabTitle(session) {
 }
 
 // Resolve claude.exe's full path. We only read `where` output as text (no path
-// is passed as an argument), so backslashes are preserved.
+// is passed as an argument), so backslashes are preserved. Cached: the path does
+// not change within a run, and the persistent picker launches many times.
+let _claudePath = null;
 function resolveClaude() {
+  if (_claudePath) return _claudePath;
   const r = spawnSync("where", ["claude"], { encoding: "utf8", shell: true });
   if (r.status === 0 && r.stdout) {
     const first = r.stdout.split(/\r?\n/).find((l) => l.trim().toLowerCase().endsWith(".exe"));
-    if (first) return first.trim();
+    if (first) return (_claudePath = first.trim());
   }
-  return "claude"; // fall back to PATH lookup inside the tab
+  return (_claudePath = "claude"); // fall back to PATH lookup inside the tab
 }
 
 // Write a wrapper .cmd for one session. Its body is literal text: backslashes
