@@ -342,7 +342,9 @@ async function main() {
     // pick() launches each Enter via onOpen and keeps the menu open; it returns
     // every chat opened this run once you quit with Esc/q.
     const opened = await pick(groups, opts);
-    if (opened.length === 0) console.log("Nothing opened.");
+    // The menu drew in the alternate screen and is gone now; leave a one-line
+    // record of what was opened on the restored terminal.
+    console.log(opened.length ? `Opened ${opened.length} chat(s) in Windows Terminal.` : "Nothing opened.");
     return;
   }
 
