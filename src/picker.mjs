@@ -210,6 +210,10 @@ export async function treeMultiSelect(groups, { title = "Reopen which chats?", o
     const flags = selected[gi];
     if (flags.length && flags.every(Boolean)) return `${C.green}◉${C.reset}`;
     if (flags.some(Boolean)) return `${C.yellow}◐${C.reset}`;
+    // Nothing selected now, but if every chat in this folder was opened this run
+    // show a dim check so a fully-reopened folder reads at a glance.
+    const sess = groups[gi].sessions;
+    if (sess.length && sess.every((s) => launched.has(s.ref.sessionId))) return `${C.dim}✓${C.reset}`;
     return `${C.dim}◯${C.reset}`;
   };
 
