@@ -1,6 +1,6 @@
 {
   "name": "claude-resume-ars",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Quickly reopen your recent Claude Code sessions, each in its own Windows Terminal tab, auto-resumed in the correct directory.",
   "type": "module",
   "bin": {
