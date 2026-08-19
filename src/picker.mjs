@@ -1,7 +1,9 @@
-// An arrow-key, colored multi-select picker in the style of Claude Code's
-// interactive menus. Up/Down (or k/j) move, Space toggles, A toggles all,
-// Enter confirms, Esc/q/Ctrl-C cancels. Falls back to a numbered prompt when
-// the terminal is not a TTY (e.g. piped input).
+// An arrow-key, colored tree picker in the style of Claude Code's interactive
+// menus. Up/Down (or k/j) move, Space expands a folder or toggles a chat, A
+// toggles all, Enter opens, Esc/q/Ctrl-C quits. On a real TTY it draws in the
+// alternate screen buffer and repaints each frame from an absolute home, so no
+// cursor movement between frames can ghost a copy; when the terminal is not a
+// TTY (piped input) it falls back to a numbered prompt.
 
 const C = {
   reset: "\x1b[0m",
@@ -19,9 +21,9 @@ export function visibleLen(s) {
 }
 
 // Truncate a string to maxVisible columns without cutting an ANSI escape,
-// appending a reset so color never bleeds. Lines are truncated (not wrapped)
-// so each logical line stays exactly one physical row, which keeps the
-// cursor-up redraw count correct.
+// appending a reset so color never bleeds. Lines are truncated (not wrapped) so
+// each logical line stays exactly one physical row, which keeps the frame height
+// predictable and stops a long path from spilling onto a second row.
 export function truncateVisible(s, maxVisible) {
   if (maxVisible <= 0) return "";
   let out = "";
